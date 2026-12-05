@@ -1680,3 +1680,76 @@ describe("speed_ramp_on_non_media", () => {
     expect(good.findings.some((f) => f.code === "speed_ramp_on_non_media")).toBe(false);
   });
 });
+
+describe("invalid_data_volume", () => {
+  const page = (body: string) => `<!DOCTYPE html><html><body>
+    <div id="root" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="10">
+      ${body}
+    </div>
+  </body></html>`;
+
+  it.each(["80", "-1", "loud", "", "   ", "NaN", "Infinity", "-Infinity", "80%"])(
+    "warns on invalid or out-of-range data-volume=%j",
+    async (value) => {
+      const res = await lintHyperframeHtml(
+        page(
+          `<audio id="bgm" src="a.wav" data-start="0" data-duration="5" data-volume="${value}"></audio>`,
+        ),
+      );
+      const finding = res.findings.find((f) => f.code === "invalid_data_volume");
+      expect(finding?.severity).toBe("warning");
+      expect(finding?.elementId).toBe("bgm");
+    },
+  );
+
+  it("warns on <video> and <hf-audio-group> as well as <audio>", async () => {
+    const res = await lintHyperframeHtml(
+      page(`
+        <video id="clip" src="v.mp4" data-start="0" data-duration="5" data-has-audio="true" data-volume="80"></video>
+        <hf-audio-group id="vo" data-volume="-1"></hf-audio-group>
+      `),
+    );
+    const findings = res.findings.filter((f) => f.code === "invalid_data_volume");
+    expect(findings.map((f) => f.elementId)).toEqual(["clip", "vo"]);
+    expect(findings[1]?.message).toContain("nearest end of that range");
+    expect(findings[1]?.message).not.toContain("clamped to +12 dB");
+  });
+
+  it("explains fallback to 1 for non-numeric values and parseFloat for trailing units", async () => {
+    const nonNumeric = await lintHyperframeHtml(
+      page(
+        `<audio id="a1" src="a.wav" data-start="0" data-duration="5" data-volume="loud"></audio>`,
+      ),
+    );
+    const trailingUnit = await lintHyperframeHtml(
+      page(
+        `<audio id="a2" src="a.wav" data-start="0" data-duration="5" data-volume="80%"></audio>`,
+      ),
+    );
+    expect(nonNumeric.findings.find((f) => f.code === "invalid_data_volume")?.message).toContain(
+      "fall back to 1 (0 dB)",
+    );
+    expect(trailingUnit.findings.find((f) => f.code === "invalid_data_volume")?.message).toContain(
+      'reads "80" via parseFloat',
+    );
+  });
+
+  it.each(["0", "1", "3.98", "3.981072", "0.5", " 1.25 ", "3e-2"])(
+    "stays quiet on valid data-volume=%j",
+    async (value) => {
+      const res = await lintHyperframeHtml(
+        page(
+          `<audio id="bgm" src="a.wav" data-start="0" data-duration="5" data-volume="${value}"></audio>`,
+        ),
+      );
+      expect(res.findings.some((f) => f.code === "invalid_data_volume")).toBe(false);
+    },
+  );
+
+  it("stays quiet when data-volume is absent", async () => {
+    const res = await lintHyperframeHtml(
+      page(`<audio id="bgm" src="a.wav" data-start="0" data-duration="5"></audio>`),
+    );
+    expect(res.findings.some((f) => f.code === "invalid_data_volume")).toBe(false);
+  });
+});

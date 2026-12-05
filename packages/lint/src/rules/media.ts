@@ -888,6 +888,7 @@ export const mediaRules: Array<(ctx: LintContext) => HyperframeLintFinding[]> = 
   findAudioGroupHoldsElementsFindings,
   findLinkedClipFindings,
   findUnreadableAudioAttributeFindings,
+  findInvalidDataVolumeFindings,
 ];
 
 /**
@@ -1207,6 +1208,48 @@ function findAudioGroupCarveAttrFindings(ctx: LintContext): HyperframeLintFindin
       elementId,
       fixHint:
         "Remove `data-fx-carve` and the `fromCarve` nodes it wrote into this bus's `data-fx-chain`, and carve the bed clip instead.",
+      snippet: truncateSnippet(tag.raw),
+    });
+  }
+  return findings;
+}
+
+// Matches MAX_AUDIO_GAIN (+12 dB = 10 ** (12 / 20), rounded to 6 decimals by
+// formatAudioGain) in @hyperframes/core/audioGain. Kept in sync by
+// packages/core/src/audioGain.test.ts.
+const MAX_DATA_VOLUME_DB = 12;
+const MAX_DATA_VOLUME = Number((10 ** (MAX_DATA_VOLUME_DB / 20)).toFixed(6));
+
+function findInvalidDataVolumeFindings(ctx: LintContext): HyperframeLintFinding[] {
+  const findings: HyperframeLintFinding[] = [];
+  for (const tag of ctx.tags) {
+    if (tag.name !== "video" && tag.name !== "audio" && tag.name !== "hf-audio-group") continue;
+    const raw = readDecodedAttr(tag.raw, "data-volume");
+    if (raw === null) continue;
+
+    const trimmed = raw.trim();
+    const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
+    const elementId = readAttr(tag.raw, "id") || undefined;
+    const label = `<${tag.name}${elementId ? ` id="${elementId}"` : ""}>`;
+
+    let message: string | null = null;
+    if (!Number.isFinite(parsed)) {
+      const floatPrefix = Number.parseFloat(trimmed);
+      message = Number.isFinite(floatPrefix)
+        ? `${label} has data-volume="${raw}", which is not a plain finite number. The runtime reads "${floatPrefix}" via parseFloat and clamps it to the supported 0 to 3.98 (+12 dB) range.`
+        : `${label} has data-volume="${raw}", which is not a finite number. Non-numeric values fall back to 1 (0 dB) at runtime.`;
+    } else if (parsed < 0 || parsed > MAX_DATA_VOLUME) {
+      message = `${label} has data-volume="${raw}", which is outside the supported 0 to 3.98 (+12 dB) range. Out-of-range values are clamped to the nearest end of that range at runtime.`;
+    }
+
+    if (!message) continue;
+    findings.push({
+      code: "invalid_data_volume",
+      severity: "warning",
+      message,
+      elementId,
+      fixHint:
+        "Use a finite number between 0 (silence) and 3.98 (+12 dB) for data-volume, where 1 is 0 dB.",
       snippet: truncateSnippet(tag.raw),
     });
   }

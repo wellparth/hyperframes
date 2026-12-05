@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { lintHyperframeHtml } from "@hyperframes/lint";
 import {
   AUDIO_GAIN_FADER_MAX,
   formatAudioGain,
@@ -66,6 +67,28 @@ describe("audio gain fader", () => {
       expect(formatAudioGain(1)).toBe("1");
       expect(formatAudioGain(0.5)).toBe("0.5");
       expect(formatAudioGain(99)).toBe(formatAudioGain(MAX_AUDIO_GAIN));
+    });
+  });
+
+  describe("lint data-volume limit parity", () => {
+    const lintVolume = async (value: string) => {
+      const res = await lintHyperframeHtml(`<!DOCTYPE html><html><body>
+        <div id="root" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="10">
+          <audio id="bgm" src="a.wav" data-start="0" data-duration="5" data-volume="${value}"></audio>
+        </div>
+      </body></html>`);
+      return res.findings.some((f) => f.code === "invalid_data_volume");
+    };
+
+    it("keeps the lint rule ceiling aligned with MAX_AUDIO_GAIN", async () => {
+      expect(await lintVolume("0")).toBe(false);
+      expect(await lintVolume("1")).toBe(false);
+      expect(await lintVolume("3.98")).toBe(false);
+      expect(await lintVolume(String(MAX_AUDIO_GAIN))).toBe(false);
+      expect(await lintVolume(formatAudioGain(MAX_AUDIO_GAIN))).toBe(false);
+
+      expect(await lintVolume("-0.01")).toBe(true);
+      expect(await lintVolume((MAX_AUDIO_GAIN + 0.01).toFixed(2))).toBe(true);
     });
   });
 });
